@@ -54,7 +54,7 @@
       "description": "It allows the player to summon a 3D interface into the game that toggles various fun/useful mechanics on and off.",
       "author": "KyleTheScientist & ngbats",
       "dependencies": [
-        "Gorilla Library"
+        "utilla"
       ],
       "download_url": "https://github.com/NgbatzYT/Bark/releases/latest/download/Bark.dll"
     },
@@ -65,6 +65,22 @@
       "author": "E14O",
       "dependencies": [],
       "download_url": "https://github.com/E14O/GorillaServerStats/releases/latest/download/GorillaServerStats.dll"
+    },
+    {
+      "name": "utilla",
+      "version": "1.0.0",
+      "description": "utilla is the predocessor to gorilla library",
+      "author": "sirkingbinx",
+      "dependencies": [],
+      "download_url": "https://github.com/sirkingbinx/Utilla/releases/download/1.7.3/Utilla.dll"
+    },
+    {
+      "name": "Get Blocked",
+      "version": "1.0.0",
+      "description": "GetBlocked adds a simple Block button directly to the in-game leaderboard. Blocking a player hides their gorilla, cosmetics, and nametag from your view while also muting them. Blocked players stay blocked across lobbies until you manually unblock them.",
+      "author": "smoothesHub",
+      "dependencies": [],
+      "download_url": "https://github.com/SmoothesHub/GetBlocked/releases/download/GetBlocked/GetBlocked.dll"
     }
   ]
 }
