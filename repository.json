@@ -3,7 +3,7 @@
   "mods": [
     {
       "name": "Gorilla Library",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Essential general-purpose library for modding the game with BepInEx",
       "author": "Gorilla Tag Modding Hub",
       "dependencies": [],
