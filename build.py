@@ -2,20 +2,24 @@
 """Publish self-contained Avalonia single-file builds for supported platforms."""
 
 import argparse
+import gzip
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT / "gtmm" / "gtmm.csproj"
+INSTALLER_PROJECT = ROOT / "gtmm.Installer" / "gtmm.Installer.csproj"
 DIST = ROOT / "dist"
 
 LINUX_RIDS = ("linux-x64", "linux-arm64")
 WINDOWS_RIDS = ("win-x64", "win-arm64")
 
 
-def publish(runtime_id: str, version: str) -> None:
+def publish(runtime_id: str, version: str) -> Path:
     output_dir = DIST / runtime_id
     if output_dir.exists():
         shutil.rmtree(output_dir)
@@ -49,6 +53,54 @@ def publish(runtime_id: str, version: str) -> None:
     if extra_files:
         raise RuntimeError(f"Expected a single-file publish, found extra output in {output_dir}: {extra_files}")
     print(f"Created {executable.relative_to(ROOT)}", flush=True)
+    return executable
+
+
+def publish_windows_installer(runtime_id: str, version: str, portable_exe: Path) -> Path:
+    output_dir = DIST / f"{runtime_id}-setup"
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+
+    with tempfile.TemporaryDirectory(prefix=f"gtmm-payload-{runtime_id}-") as temp_dir:
+        gz_path = Path(temp_dir) / "GtmmPayload.gz"
+        print(f"Compressing {portable_exe.relative_to(ROOT)} for {runtime_id} installer...", flush=True)
+        with portable_exe.open("rb") as src, gzip.open(gz_path, "wb", compresslevel=9) as dst:
+            shutil.copyfileobj(src, dst, length=1024 * 1024)
+
+        command = [
+            "dotnet",
+            "publish",
+            str(INSTALLER_PROJECT),
+            "--configuration",
+            "Release",
+            "--runtime",
+            runtime_id,
+            "--self-contained",
+            "-p:PublishSingleFile=true",
+            "-p:EnableCompressionInSingleFile=true",
+            "-p:IncludeNativeLibrariesForSelfExtract=true",
+            "-p:DebugType=None",
+            "-p:DebugSymbols=false",
+            f"-p:Version={version}",
+            f"-p:GtmmPayloadPath={gz_path.resolve()}",
+            "--output",
+            str(output_dir),
+        ]
+        print(f"Publishing {runtime_id} Windows installer...", flush=True)
+        subprocess.run(command, cwd=ROOT, check=True)
+
+    installer_exe = output_dir / "gtmm-setup.exe"
+    if not installer_exe.is_file():
+        raise FileNotFoundError(f"Installer publish succeeded but expected executable was not created: {installer_exe}")
+    for symbol_file in output_dir.glob("*.pdb"):
+        symbol_file.unlink()
+    extra_files = [path.name for path in output_dir.iterdir() if path != installer_exe]
+    if extra_files:
+        raise RuntimeError(
+            f"Expected a single-file installer publish, found extra output in {output_dir}: {extra_files}"
+        )
+    print(f"Created {installer_exe.relative_to(ROOT)}", flush=True)
+    return installer_exe
 
 
 def main() -> None:
@@ -59,6 +111,11 @@ def main() -> None:
     targets.add_argument("--all", action="store_true", help="Build every supported target")
     targets.add_argument("--rid", choices=LINUX_RIDS + WINDOWS_RIDS, help="Build one runtime identifier")
     parser.add_argument("--version", default="1.0.0", help="Application version (optionally prefixed with v)")
+    parser.add_argument(
+        "--skip-installer",
+        action="store_true",
+        help="Skip building standalone Windows installer executables",
+    )
     args = parser.parse_args()
 
     version = args.version.removeprefix("v").removeprefix("V")
@@ -75,7 +132,16 @@ def main() -> None:
     )
     DIST.mkdir(exist_ok=True)
     for runtime_id in runtimes:
-        publish(runtime_id, version)
+        executable = publish(runtime_id, version)
+        if runtime_id.startswith("win-") and not args.skip_installer:
+            if sys.platform != "win32":
+                print(
+                    f"Skipping {runtime_id} Windows installer on non-Windows host "
+                    "(requires Windows csc.exe to embed Uninstall.exe).",
+                    flush=True,
+                )
+            else:
+                publish_windows_installer(runtime_id, version, executable)
 
     print("\nAll requested single-file builds completed.")
 

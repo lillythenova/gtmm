@@ -19,7 +19,9 @@ GTMM checks its own latest release at startup. When an update is available, you 
 
 ## Get a build
 
-Download the latest build from the Releases section of the GitHub repository where this project is hosted. Releases include a Linux x64 AppImage, Linux x64 and ARM64 executables, and Windows x64 and ARM64 executables.
+Download the latest build from the Releases section of the GitHub repository where this project is hosted. Releases include Windows x64 and ARM64 installers (`GTMM-win-x64-setup.exe`, `GTMM-win-arm64-setup.exe`), portable Windows x64 and ARM64 executables, a Linux x64 AppImage, and Linux x64 and ARM64 executables.
+
+In-app updates work for both installed and portable releases. The Windows installer installs GTMM per-user (no administrator prompt required) with optional Start Menu and Desktop shortcuts and an entry in Windows Settings → Apps to uninstall cleanly.
 
 The AppImage is a single file and does not need installation. It uses a generic launcher icon and still relies on system graphics libraries and OpenSSL 3. Linux builds are produced on Ubuntu 22.04, so older distributions with an older glibc may not run them.
 

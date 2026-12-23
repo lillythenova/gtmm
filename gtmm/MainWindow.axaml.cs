@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -36,7 +37,7 @@ public partial class MainWindow : Window
     private string _repoFilter = "all";
     private readonly List<ModItem> _allInstalledMods = new();
     private readonly List<RepoModItem> _allRepoMods = new();
-    private readonly Dictionary<string, GithubReleaseInfo> _githubReleaseCache =
+    private readonly Dictionary<string, string> _githubLatestTagCache =
         new(StringComparer.OrdinalIgnoreCase);
     private int _githubCheckFailures;
     private ManagerUpdateInfo? _managerUpdate;
@@ -170,7 +171,7 @@ public partial class MainWindow : Window
         ConfiguredRepos.Clear();
         int sourceFailures = 0;
         _githubCheckFailures = 0;
-        var releasesCheckedThisRefresh = new Dictionary<string, GithubReleaseInfo>(
+        var tagsCheckedThisRefresh = new Dictionary<string, string>(
             StringComparer.OrdinalIgnoreCase);
 
         foreach (var repo in _configService.Config.Repositories)
@@ -183,51 +184,43 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrWhiteSpace(repo.GithubRepository) &&
                     !string.IsNullOrWhiteSpace(repo.GithubAssetName))
                 {
-                    GithubReleaseInfo? release = null;
+                    string? latestTag = null;
                     if (checkGithubReleases)
                     {
-                        if (!releasesCheckedThisRefresh.TryGetValue(repo.GithubRepository, out release))
+                        if (!tagsCheckedThisRefresh.TryGetValue(repo.GithubRepository, out latestTag))
                         {
                             try
                             {
-                                release = await _githubReleaseService.GetLatestReleaseAsync(repo.GithubRepository);
-                                releasesCheckedThisRefresh[repo.GithubRepository] = release;
-                                _githubReleaseCache[repo.GithubRepository] = release;
+                                latestTag = await _githubReleaseService.GetLatestReleaseTagAsync(repo.GithubRepository);
+                                tagsCheckedThisRefresh[repo.GithubRepository] = latestTag;
+                                _githubLatestTagCache[repo.GithubRepository] = latestTag;
                             }
                             catch (Exception ex)
                             {
                                 _githubCheckFailures++;
                                 Console.Error.WriteLine(
                                     $"Failed to check GitHub release for '{repo.GithubRepository}': {ex}");
-                                _githubReleaseCache.TryGetValue(repo.GithubRepository, out release);
+                                _githubLatestTagCache.TryGetValue(repo.GithubRepository, out latestTag);
                             }
                         }
                     }
-                    else if (!_githubReleaseCache.TryGetValue(repo.GithubRepository, out release))
+                    else if (!_githubLatestTagCache.TryGetValue(repo.GithubRepository, out latestTag))
                     {
-                        release = null;
+                        latestTag = null;
                     }
 
-                    var asset = release?.Assets.FirstOrDefault(candidate =>
-                        candidate.Name.Equals(repo.GithubAssetName, StringComparison.OrdinalIgnoreCase));
-                    if (release != null && asset == null)
-                    {
-                        _githubCheckFailures++;
-                        Console.Error.WriteLine(
-                            $"GitHub release '{release.TagName}' for '{repo.GithubRepository}' has no asset '{repo.GithubAssetName}'.");
-                    }
                     repo.Name = $"{repo.GithubRepository} · {repo.GithubAssetName}";
                     _allRepoMods.Add(new RepoModItem
                     {
                         Name = repo.GithubAssetName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
                             ? Path.GetFileNameWithoutExtension(repo.GithubAssetName)
                             : repo.GithubRepository.Split('/').Last(),
-                        Version = release?.TagName ?? repo.InstalledVersion ?? "latest",
-                        Description = string.IsNullOrWhiteSpace(release?.Name)
-                            ? $"GitHub release from {repo.GithubRepository}"
-                            : release.Name,
-                        DownloadUrl = asset?.DownloadUrl ??
-                                      $"https://github.com/{repo.GithubRepository}/releases/latest/download/{Uri.EscapeDataString(repo.GithubAssetName)}",
+                        Version = latestTag ?? repo.InstalledVersion ?? "latest",
+                        Description = $"GitHub release from {repo.GithubRepository}",
+                        DownloadUrl = !string.IsNullOrWhiteSpace(latestTag)
+                            ? GitHubReleaseService.BuildReleaseAssetDownloadUrl(
+                                repo.GithubRepository, latestTag, repo.GithubAssetName)
+                            : $"https://github.com/{repo.GithubRepository}/releases/latest/download/{Uri.EscapeDataString(repo.GithubAssetName)}",
                         RepoName = repo.Name,
                         GithubRepository = repo.GithubRepository,
                         GithubAssetName = repo.GithubAssetName,
@@ -275,7 +268,7 @@ public partial class MainWindow : Window
             ConfiguredRepos.Add(repo);
         }
 
-        await RefreshGithubReleaseMetadataAsync(checkGithubReleases, releasesCheckedThisRefresh);
+        await RefreshGithubReleaseMetadataAsync(checkGithubReleases, tagsCheckedThisRefresh);
 
         _allInstalledMods.Clear();
         var loaderStatus = SteamDetectorService.VerifyBepInEx(_configService.Config.GamePath);
@@ -318,7 +311,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshGithubReleaseMetadataAsync(
         bool checkGithubReleases,
-        Dictionary<string, GithubReleaseInfo> releasesCheckedThisRefresh)
+        Dictionary<string, string> tagsCheckedThisRefresh)
     {
         var releaseMods = new List<(RepoModItem Mod, string Repository, List<string> AssetNames)>();
         foreach (var mod in _allRepoMods)
@@ -350,62 +343,59 @@ public partial class MainWindow : Window
 
         if (checkGithubReleases)
         {
-            foreach (string repository in releaseMods
-                         .Select(item => item.Repository)
-                         .Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (releasesCheckedThisRefresh.ContainsKey(repository))
-                {
-                    continue;
-                }
+            var repositoriesToCheck = releaseMods
+                .Select(item => item.Repository)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(repository => !tagsCheckedThisRefresh.ContainsKey(repository))
+                .ToList();
 
+            using var throttle = new SemaphoreSlim(6);
+            var lookupTasks = repositoriesToCheck.Select(async repository =>
+            {
+                await throttle.WaitAsync();
                 try
                 {
-                    var release = await _githubReleaseService.GetLatestReleaseAsync(repository);
-                    releasesCheckedThisRefresh[repository] = release;
-                    _githubReleaseCache[repository] = release;
+                    string tag = await _githubReleaseService.GetLatestReleaseTagAsync(repository);
+                    return (Repository: repository, Tag: (string?)tag);
                 }
                 catch (Exception ex)
                 {
-                    _githubCheckFailures++;
                     Console.Error.WriteLine($"Failed to check GitHub release for '{repository}': {ex}");
+                    return (Repository: repository, Tag: (string?)null);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            });
+
+            var results = await Task.WhenAll(lookupTasks);
+            foreach (var (repository, tag) in results)
+            {
+                if (!string.IsNullOrWhiteSpace(tag))
+                {
+                    tagsCheckedThisRefresh[repository] = tag;
+                    _githubLatestTagCache[repository] = tag;
+                }
+                else
+                {
+                    _githubCheckFailures++;
                 }
             }
         }
 
         foreach (var (mod, repository, assetNames) in releaseMods)
         {
-            if (!_githubReleaseCache.TryGetValue(repository, out var release))
+            if (!_githubLatestTagCache.TryGetValue(repository, out string? latestTag) ||
+                string.IsNullOrWhiteSpace(latestTag))
             {
                 continue;
             }
 
-            var resolvedAssets = new List<GithubReleaseAsset>();
-            foreach (string assetName in assetNames)
-            {
-                var asset = release.Assets.FirstOrDefault(candidate =>
-                    candidate.Name.Equals(assetName, StringComparison.OrdinalIgnoreCase));
-                if (asset == null)
-                {
-                    if (checkGithubReleases)
-                    {
-                        _githubCheckFailures++;
-                        Console.Error.WriteLine(
-                            $"GitHub release '{release.TagName}' for '{repository}' has no asset '{assetName}'.");
-                    }
-                    resolvedAssets.Clear();
-                    break;
-                }
-                resolvedAssets.Add(asset);
-            }
-
-            if (resolvedAssets.Count != assetNames.Count)
-            {
-                continue;
-            }
-
-            mod.Version = release.TagName;
-            mod.DownloadUrls = resolvedAssets.Select(asset => asset.DownloadUrl).ToList();
+            mod.Version = latestTag;
+            mod.DownloadUrls = assetNames
+                .Select(assetName => GitHubReleaseService.BuildReleaseAssetDownloadUrl(repository, latestTag, assetName))
+                .ToList();
             mod.DownloadUrl = mod.DownloadUrls[0];
         }
     }
@@ -748,7 +738,7 @@ public partial class MainWindow : Window
         ManagerUpdateStatusText.Text = $"Downloading GTMM update {_managerUpdate.Version}...";
         try
         {
-            await _managerUpdateService.DownloadAndRestartAsync(_managerUpdate.Asset);
+            await _managerUpdateService.DownloadAndRestartAsync(_managerUpdate.Asset, _managerUpdate.Version);
             Close();
         }
         catch (Exception ex)

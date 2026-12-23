@@ -1,6 +1,7 @@
 ﻿using Avalonia;
 using System;
 using System.Reflection;
+using System.Threading.Tasks;
 using gtmm.Services;
 
 namespace gtmm;
@@ -12,8 +13,28 @@ class Program
     {
         if (args != null)
         {
-            foreach (var arg in args)
+            for (int i = 0; i < args.Length; i++)
             {
+                string arg = args[i];
+                if (arg == "--apply-update")
+                {
+                    if (i + 2 >= args.Length || !int.TryParse(args[i + 1], out int parentPid))
+                    {
+                        Console.Error.WriteLine("Invalid --apply-update arguments.");
+                        return 1;
+                    }
+
+                    string targetPath = args[i + 2];
+                    string? newVersion = i + 3 < args.Length ? args[i + 3] : null;
+                    return ManagerUpdateService.ApplyPendingUpdate(parentPid, targetPath, newVersion);
+                }
+                if (arg == "--cleanup-update" && i + 1 < args.Length)
+                {
+                    string tempDir = args[i + 1];
+                    _ = Task.Run(() => ManagerUpdateService.CleanupUpdateDirectory(tempDir));
+                    i++;
+                    continue;
+                }
                 if (arg == "--version" || arg == "-v")
                 {
                     var version = typeof(Program).Assembly

@@ -1,0 +1,133 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="gtmm.Installer.App"
+             RequestedThemeVariant="Light">
+    <Application.Styles>
+        <FluentTheme />
+
+        <Style Selector="Button.m3-outlined-pill">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="MinWidth" Value="64"/>
+            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="CornerRadius" Value="20"/>
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#CAC4D0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#1D1B20"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.m3-outlined-pill:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#EFEBF4"/>
+            <Setter Property="BorderBrush" Value="#B6B0BE"/>
+            <Setter Property="Foreground" Value="#1D1B20"/>
+        </Style>
+        <Style Selector="Button.m3-outlined-pill:disabled">
+            <Setter Property="Opacity" Value="0.65"/>
+        </Style>
+
+        <Style Selector="Button.m3-filled-pill">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="MinWidth" Value="62"/>
+            <Setter Property="Padding" Value="18,0"/>
+            <Setter Property="CornerRadius" Value="20"/>
+            <Setter Property="Background" Value="#6750A4"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.m3-filled-pill:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#5B4496"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+        </Style>
+        <Style Selector="Button.m3-filled-pill:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="#4F378A"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+        </Style>
+        <Style Selector="Button.m3-filled-pill:disabled">
+            <Setter Property="Opacity" Value="0.55"/>
+        </Style>
+
+        <Style Selector="Button.browse-icon-btn">
+            <Setter Property="Width" Value="40"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="CornerRadius" Value="20"/>
+            <Setter Property="Background" Value="#6750A4"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.browse-icon-btn:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#5B4496"/>
+        </Style>
+        <Style Selector="Button.browse-icon-btn:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="#4F378A"/>
+        </Style>
+
+        <Style Selector="Button.close-circle-btn">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Background" Value="#26000000"/>
+            <Setter Property="Opacity" Value="0.65"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.close-circle-btn:pointerover">
+            <Setter Property="Opacity" Value="1.0"/>
+        </Style>
+        <Style Selector="Button.close-circle-btn:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#59000000"/>
+        </Style>
+
+        <Style Selector="Border.m3-check-box">
+            <Setter Property="Width" Value="27"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="BorderBrush" Value="#FFFFFF"/>
+            <Setter Property="Background" Value="#33000000"/>
+        </Style>
+        <Style Selector="Border.m3-check-box.checked">
+            <Setter Property="BorderBrush" Value="#6750A4"/>
+            <Setter Property="Background" Value="#6750A4"/>
+        </Style>
+
+        <Style Selector="TextBox.path-input">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#1D1B20"/>
+            <Setter Property="CaretBrush" Value="#6750A4"/>
+            <Setter Property="SelectionBrush" Value="#D0BCFF"/>
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+        </Style>
+        <Style Selector="TextBox.path-input /template/ Border#PART_BorderElement">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="TextBox.path-input:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="TextBox.path-input:focus /template/ Border#PART_BorderElement">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+    </Application.Styles>
+</Application>

@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>gtmm-setup</AssemblyName>
+    <RootNamespace>gtmm.Installer</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Gorilla Tag Mod Manager (GTMM) Installer</Product>
+    <Title>GTMM Install Wizard</Title>
+    <Description>Gorilla Tag Mod Manager installer wizard</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
+    <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract Condition="'$(RuntimeIdentifier)' != ''">true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Uninstaller\**\*.cs" />
+    <None Include="Uninstaller\**\*.cs" />
+    <AvaloniaResource Include="Assets\**" Condition="Exists('Assets')" />
+    <EmbeddedResource Include="$(GtmmPayloadPath)"
+                      LogicalName="GtmmPayload.gz"
+                      Condition="'$(GtmmPayloadPath)' != '' and Exists('$(GtmmPayloadPath)')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <UninstallerCompilerPath Condition="$([MSBuild]::IsOSPlatform('Windows')) and Exists('$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\csc.exe')">$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\csc.exe</UninstallerCompilerPath>
+    <UninstallerCompilerPath Condition="'$(UninstallerCompilerPath)' == '' and $([MSBuild]::IsOSPlatform('Windows')) and Exists('$(SystemRoot)\Microsoft.NET\Framework\v4.0.30319\csc.exe')">$(SystemRoot)\Microsoft.NET\Framework\v4.0.30319\csc.exe</UninstallerCompilerPath>
+  </PropertyGroup>
+
+  <Target Name="CompileUninstaller"
+          BeforeTargets="AssignTargetPaths">
+    <Error Condition="'$(GtmmPayloadPath)' != '' and !Exists('$(GtmmPayloadPath)')"
+           Text="GtmmPayloadPath was specified but does not exist: $(GtmmPayloadPath)" />
+    <Error Condition="'$(GtmmPayloadPath)' != '' and '$(UninstallerCompilerPath)' == ''"
+           Text="Building the Windows installer payload requires Windows .NET Framework csc.exe to compile Uninstall.exe." />
+    <MakeDir Condition="'$(UninstallerCompilerPath)' != ''" Directories="$(IntermediateOutputPath)" />
+    <Exec Condition="'$(UninstallerCompilerPath)' != ''"
+          Command="&quot;$(UninstallerCompilerPath)&quot; -nologo -target:winexe -optimize+ -out:&quot;$(IntermediateOutputPath)Uninstall.exe&quot; -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll &quot;$(MSBuildProjectDirectory)\Uninstaller\Uninstall.cs&quot;" />
+    <ItemGroup Condition="'$(UninstallerCompilerPath)' != ''">
+      <EmbeddedResource Include="$(IntermediateOutputPath)Uninstall.exe" LogicalName="UninstallPayload.exe" />
+    </ItemGroup>
+  </Target>
+</Project>
