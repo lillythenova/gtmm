@@ -5,7 +5,9 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 
 namespace gtmm.Services;
 
@@ -14,7 +16,11 @@ public sealed record ManagerUpdateInfo(string Version, string ReleaseUrl, Github
 public sealed class ManagerUpdateService
 {
     private const string Repository = "lillythenova/gtmm";
+    private const string UninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GTMM";
     private static readonly HttpClient HttpClient = CreateHttpClient();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
     public string CurrentVersion { get; } =
         typeof(ManagerUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
@@ -30,17 +36,58 @@ public sealed class ManagerUpdateService
 
     public async Task<ManagerUpdateInfo?> CheckForUpdateAsync()
     {
-        var release = await new GitHubReleaseService().GetLatestReleaseAsync(Repository);
-        if (!IsNewerVersion(CurrentVersion, release.TagName))
+        var github = new GitHubReleaseService();
+        string latestTag;
+        try
+        {
+            latestTag = await github.GetLatestReleaseTagAsync(Repository);
+        }
+        catch
+        {
+            var fallbackRelease = await github.GetLatestReleaseAsync(Repository);
+            if (!IsNewerVersion(CurrentVersion, fallbackRelease.TagName))
+            {
+                return null;
+            }
+            return new ManagerUpdateInfo(
+                fallbackRelease.TagName.TrimStart('v', 'V'),
+                fallbackRelease.HtmlUrl,
+                GetPlatformAsset(fallbackRelease));
+        }
+
+        if (!IsNewerVersion(CurrentVersion, latestTag))
         {
             return null;
         }
 
-        GithubReleaseAsset? asset = GetPlatformAsset(release);
-        return new ManagerUpdateInfo(release.TagName.TrimStart('v', 'V'), release.HtmlUrl, asset);
+        string releaseUrl = $"https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(latestTag)}";
+        try
+        {
+            var release = await github.GetLatestReleaseAsync(Repository);
+            if (!IsNewerVersion(CurrentVersion, release.TagName))
+            {
+                return null;
+            }
+            GithubReleaseAsset? asset = GetPlatformAsset(release);
+            return new ManagerUpdateInfo(
+                release.TagName.TrimStart('v', 'V'),
+                string.IsNullOrWhiteSpace(release.HtmlUrl) ? releaseUrl : release.HtmlUrl,
+                asset);
+        }
+        catch
+        {
+            string? expectedAssetName = GetExpectedPlatformAssetName();
+            GithubReleaseAsset? directAsset = expectedAssetName == null
+                ? null
+                : new GithubReleaseAsset(
+                    expectedAssetName,
+                    GitHubReleaseService.BuildReleaseAssetDownloadUrl(Repository, latestTag, expectedAssetName),
+                    0);
+            return new ManagerUpdateInfo(latestTag.TrimStart('v', 'V'), releaseUrl, directAsset);
+        }
     }
 
-    public async Task DownloadAndRestartAsync(GithubReleaseAsset asset)
+    public async Task DownloadAndRestartAsync(GithubReleaseAsset asset, string? targetVersion = null)
     {
         string targetPath = GetInstallPath();
         EnsureInstallDirectoryIsWritable(targetPath);
@@ -55,17 +102,23 @@ public sealed class ManagerUpdateService
                 tempDirectory,
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-        string downloadPath = Path.Combine(tempDirectory, $"gtmm-update-{Guid.NewGuid():N}");
-        string scriptPath = Path.Combine(tempDirectory, $"gtmm-update-{Guid.NewGuid():N}.script");
+
+        string downloadFileName = OperatingSystem.IsWindows() ? "gtmm-update.exe" : "gtmm-update";
+        string downloadPath = Path.Combine(tempDirectory, downloadFileName);
         bool updaterStarted = false;
 
         try
         {
+            long expectedLength = asset.Size;
             using (var response = await HttpClient.GetAsync(
                        asset.DownloadUrl,
                        HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
+                if (expectedLength <= 0 && response.Content.Headers.ContentLength is long headerLength && headerLength > 0)
+                {
+                    expectedLength = headerLength;
+                }
                 await using var output = new FileStream(
                     downloadPath,
                     FileMode.CreateNew,
@@ -76,103 +129,411 @@ public sealed class ManagerUpdateService
 
             var downloadedFile = new FileInfo(downloadPath);
             if (downloadedFile.Length == 0 ||
-                (asset.Size > 0 && downloadedFile.Length != asset.Size))
+                (expectedLength > 0 && downloadedFile.Length != expectedLength))
             {
                 throw new InvalidDataException("The downloaded GTMM update is incomplete.");
             }
 
-            ProcessStartInfo startInfo;
-            if (OperatingSystem.IsWindows())
-            {
-                await File.WriteAllTextAsync(scriptPath, WindowsUpdaterScript);
-                startInfo = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                startInfo.ArgumentList.Add("-NoProfile");
-                startInfo.ArgumentList.Add("-NonInteractive");
-                startInfo.ArgumentList.Add("-ExecutionPolicy");
-                startInfo.ArgumentList.Add("Bypass");
-                startInfo.ArgumentList.Add("-File");
-                startInfo.ArgumentList.Add(scriptPath);
-                startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
-                startInfo.ArgumentList.Add(downloadPath);
-                startInfo.ArgumentList.Add(targetPath);
-            }
-            else if (OperatingSystem.IsLinux())
-            {
-                await File.WriteAllTextAsync(scriptPath, LinuxUpdaterScript);
-                startInfo = new ProcessStartInfo
-                {
-                    FileName = "/bin/sh",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                startInfo.ArgumentList.Add(scriptPath);
-                startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
-                startInfo.ArgumentList.Add(downloadPath);
-                startInfo.ArgumentList.Add(targetPath);
-            }
-            else
+            if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
             {
                 throw new PlatformNotSupportedException(
                     "GTMM updates are only available on Windows and Linux.");
             }
 
+            if (OperatingSystem.IsLinux())
+            {
+                File.SetUnixFileMode(
+                    downloadPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = downloadPath,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            startInfo.Environment.Remove("APPIMAGE");
+            startInfo.ArgumentList.Add("--apply-update");
+            startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+            startInfo.ArgumentList.Add(targetPath);
+            startInfo.ArgumentList.Add(targetVersion ?? "");
+
             if (Process.Start(startInfo) == null)
             {
-                throw new InvalidOperationException("Could not start the GTMM update helper.");
+                throw new InvalidOperationException("Could not start the downloaded GTMM updater.");
             }
             updaterStarted = true;
         }
         finally
         {
-            if (!updaterStarted)
+            if (!updaterStarted && Directory.Exists(tempDirectory))
             {
-                if (File.Exists(downloadPath))
+                try
                 {
-                    File.Delete(downloadPath);
+                    Directory.Delete(tempDirectory, recursive: true);
                 }
-                if (File.Exists(scriptPath))
-                {
-                    File.Delete(scriptPath);
-                }
+                catch { }
             }
         }
     }
 
-    private static GithubReleaseAsset? GetPlatformAsset(GithubReleaseInfo release)
+    public static int ApplyPendingUpdate(
+        int parentPid,
+        string targetPath,
+        string? newVersion,
+        string? sourceExecutableOverride = null,
+        bool launchTarget = true)
     {
-        string? assetName = null;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                Console.Error.WriteLine("Update target path was empty.");
+                return 1;
+            }
+
+            if (parentPid > 0)
+            {
+                try
+                {
+                    using var parentProcess = Process.GetProcessById(parentPid);
+                    parentProcess.WaitForExit(30_000);
+                }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+            }
+
+            string fullTargetPath = Path.GetFullPath(targetPath);
+            string? sourcePath = sourceExecutableOverride;
+            if (string.IsNullOrWhiteSpace(sourcePath))
+            {
+                if (OperatingSystem.IsLinux())
+                {
+                    string? appImagePath = Environment.GetEnvironmentVariable("APPIMAGE");
+                    if (!string.IsNullOrWhiteSpace(appImagePath) &&
+                        File.Exists(appImagePath) &&
+                        !string.Equals(Path.GetFullPath(appImagePath), fullTargetPath, StringComparison.Ordinal))
+                    {
+                        sourcePath = appImagePath;
+                    }
+                }
+                sourcePath ??= Environment.ProcessPath;
+            }
+
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            {
+                HandleApplyUpdateFailure("Could not locate downloaded GTMM update executable.", fullTargetPath, launchTarget);
+                return 1;
+            }
+
+            string fullSourcePath = Path.GetFullPath(sourcePath);
+            StringComparison pathComparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (string.Equals(fullSourcePath, fullTargetPath, pathComparison))
+            {
+                HandleApplyUpdateFailure("Update source and target executable paths are identical.", fullTargetPath, launchTarget);
+                return 1;
+            }
+
+            string stagedPath = $"{fullTargetPath}.gtmm-update-{Environment.ProcessId}";
+            UnixFileMode? targetUnixMode = null;
+            if (OperatingSystem.IsLinux() && File.Exists(fullTargetPath))
+            {
+                try
+                {
+                    targetUnixMode = File.GetUnixFileMode(fullTargetPath);
+                }
+                catch { }
+            }
+
+            File.Copy(fullSourcePath, stagedPath, overwrite: true);
+            if (OperatingSystem.IsLinux())
+            {
+                File.SetUnixFileMode(
+                    stagedPath,
+                    targetUnixMode ?? (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                                       UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                                       UnixFileMode.OtherRead | UnixFileMode.OtherExecute));
+            }
+
+            Exception? lastMoveError = null;
+            bool moved = false;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                try
+                {
+                    File.Move(stagedPath, fullTargetPath, overwrite: true);
+                    moved = true;
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    lastMoveError = ex;
+                    Thread.Sleep(250);
+                }
+            }
+
+            if (!moved)
+            {
+                try
+                {
+                    if (File.Exists(stagedPath))
+                    {
+                        File.Delete(stagedPath);
+                    }
+                }
+                catch { }
+
+                HandleApplyUpdateFailure(
+                    $"Failed to replace GTMM executable: {lastMoveError?.Message}",
+                    fullTargetPath,
+                    launchTarget);
+                return 1;
+            }
+
+            TryUpdateUninstallRegistryVersion(fullTargetPath, newVersion);
+
+            if (launchTarget)
+            {
+                var restartInfo = new ProcessStartInfo
+                {
+                    FileName = fullTargetPath,
+                    UseShellExecute = false
+                };
+                string? sourceDir = Path.GetDirectoryName(fullSourcePath);
+                if (!string.IsNullOrWhiteSpace(sourceDir))
+                {
+                    restartInfo.ArgumentList.Add("--cleanup-update");
+                    restartInfo.ArgumentList.Add(sourceDir);
+                }
+
+                Process.Start(restartInfo);
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            string? fallbackTarget = string.IsNullOrWhiteSpace(targetPath) ? null : Path.GetFullPath(targetPath);
+            HandleApplyUpdateFailure($"Failed to apply GTMM update: {ex.Message}", fallbackTarget, launchTarget);
+            return 1;
+        }
+    }
+
+    private static void HandleApplyUpdateFailure(string message, string? existingTargetPath, bool interactive)
+    {
+        Console.Error.WriteLine(message);
+        if (!interactive)
+        {
+            return;
+        }
+
         if (OperatingSystem.IsWindows())
         {
-            assetName = RuntimeInformation.ProcessArchitecture switch
+            try
+            {
+                const uint MbIconError = 0x10;
+                MessageBoxW(
+                    IntPtr.Zero,
+                    "GTMM could not finish installing the update.\n\n" + message,
+                    "GTMM Update Failed",
+                    MbIconError);
+            }
+            catch { }
+        }
+
+        if (!string.IsNullOrWhiteSpace(existingTargetPath) && File.Exists(existingTargetPath))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = existingTargetPath,
+                    UseShellExecute = false
+                });
+            }
+            catch { }
+        }
+    }
+
+    public static void CleanupUpdateDirectory(string tempDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(tempDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            string tempRoot = Path.GetFullPath(Path.GetTempPath())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullTarget = Path.GetFullPath(tempDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string? parent = Path.GetDirectoryName(fullTarget)?
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string folderName = Path.GetFileName(fullTarget);
+
+            StringComparison comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.Equals(parent, tempRoot, comparison) ||
+                !folderName.StartsWith("gtmm-update-", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                if (!Directory.Exists(fullTarget))
+                {
+                    return;
+                }
+
+                try
+                {
+                    Directory.Delete(fullTarget, recursive: true);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(250);
+                }
+            }
+        }
+        catch { }
+    }
+
+    public static bool IsSupportedReleaseExecutablePath(
+        string? path,
+        bool isWindows,
+        bool isAppImage,
+        Func<string, bool> fileExists)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string trimmed = path.Trim();
+        int lastSep = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+        string fileName = lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
+        string directory = lastSep >= 0 ? trimmed[..lastSep] : "";
+
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return false;
+        }
+
+        if (fileName.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (isWindows)
+        {
+            if (!fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        else if (isAppImage)
+        {
+            if (!fileName.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (!fileExists(trimmed))
+        {
+            return false;
+        }
+
+        if (!isAppImage && !string.IsNullOrWhiteSpace(directory))
+        {
+            char sep = trimmed.Contains('\\') ? '\\' : '/';
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string gtmmDeps = $"{directory}{sep}gtmm.deps.json";
+            string stemDeps = $"{directory}{sep}{stem}.deps.json";
+            if (fileExists(gtmmDeps) || fileExists(stemDeps))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void TryUpdateUninstallRegistryVersion(string targetPath, string? newVersion)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(newVersion))
+        {
+            return;
+        }
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UninstallRegistrySubKey, writable: true);
+            if (key?.GetValue("InstallLocation") is not string installLocation ||
+                string.IsNullOrWhiteSpace(installLocation))
+            {
+                return;
+            }
+
+            string? targetDir = Path.GetDirectoryName(targetPath);
+            if (string.IsNullOrWhiteSpace(targetDir))
+            {
+                return;
+            }
+
+            string normalizedInstall = Path.GetFullPath(installLocation)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normalizedTarget = Path.GetFullPath(targetDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (normalizedInstall.Equals(normalizedTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue("DisplayVersion", newVersion.Trim().TrimStart('v', 'V'));
+            }
+        }
+        catch { }
+    }
+
+    private static string? GetExpectedPlatformAssetName()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return RuntimeInformation.ProcessArchitecture switch
             {
                 Architecture.X64 => "GTMM-win-x64.exe",
                 Architecture.Arm64 => "GTMM-win-arm64.exe",
                 _ => null
             };
         }
-        else if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux())
         {
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("APPIMAGE")) &&
                 RuntimeInformation.ProcessArchitecture == Architecture.X64)
             {
-                assetName = "GTMM-linux-x86_64.AppImage";
+                return "GTMM-linux-x86_64.AppImage";
             }
-            else
+
+            return RuntimeInformation.ProcessArchitecture switch
             {
-                assetName = RuntimeInformation.ProcessArchitecture switch
-                {
-                    Architecture.X64 => "GTMM-linux-x64",
-                    Architecture.Arm64 => "GTMM-linux-arm64",
-                    _ => null
-                };
-            }
+                Architecture.X64 => "GTMM-linux-x64",
+                Architecture.Arm64 => "GTMM-linux-arm64",
+                _ => null
+            };
         }
 
+        return null;
+    }
+
+    private static GithubReleaseAsset? GetPlatformAsset(GithubReleaseInfo release)
+    {
+        string? assetName = GetExpectedPlatformAssetName();
         return assetName == null
             ? null
             : release.Assets.FirstOrDefault(asset =>
@@ -200,20 +561,15 @@ public sealed class ManagerUpdateService
         }
 
         path = Path.GetFullPath(path);
-        string fileName = Path.GetFileName(path);
-        bool isExpectedExecutable = OperatingSystem.IsWindows()
-            ? fileName.Equals("gtmm.exe", StringComparison.OrdinalIgnoreCase)
-            : isAppImage
-                ? fileName.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase)
-                : fileName.Equals("gtmm", StringComparison.Ordinal);
-        if (!isExpectedExecutable)
-        {
-            throw new InvalidOperationException(
-                "Automatic updates are available only for an installed GTMM release executable.");
-        }
         if (!File.Exists(path))
         {
             throw new FileNotFoundException("The current GTMM executable could not be found.", path);
+        }
+
+        if (!IsSupportedReleaseExecutablePath(path, OperatingSystem.IsWindows(), isAppImage, File.Exists))
+        {
+            throw new InvalidOperationException(
+                "Automatic updates are available only for single-file GTMM release executables.");
         }
 
         return path;
@@ -329,35 +685,4 @@ public sealed class ManagerUpdateService
     }
 
     private readonly record struct ParsedVersion(int[] Core, string[] PreRelease);
-
-    private const string LinuxUpdaterScript = """
-        set -eu
-        process_id="$1"
-        downloaded="$2"
-        target="$3"
-        while kill -0 "$process_id" 2>/dev/null; do
-            sleep 0.2
-        done
-        staged="${target}.gtmm-update.$$"
-        cp -- "$downloaded" "$staged"
-        chmod u+x "$staged"
-        mv -f -- "$staged" "$target"
-        rm -f -- "$downloaded" "$0"
-        exec "$target"
-        """;
-
-    private const string WindowsUpdaterScript = """
-        $ErrorActionPreference = 'Stop'
-        $processIdToWait = [int]$args[0]
-        $downloadPath = $args[1]
-        $targetPath = $args[2]
-        while (Get-Process -Id $processIdToWait -ErrorAction SilentlyContinue) {
-            Start-Sleep -Milliseconds 250
-        }
-        $stagedPath = "$targetPath.gtmm-update-$PID"
-        Copy-Item -LiteralPath $downloadPath -Destination $stagedPath -Force
-        Move-Item -LiteralPath $stagedPath -Destination $targetPath -Force
-        Remove-Item -LiteralPath $downloadPath -Force
-        Start-Process -FilePath $targetPath
-        """;
 }

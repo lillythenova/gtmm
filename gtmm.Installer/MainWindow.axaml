@@ -1,0 +1,284 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="gtmm.Installer.MainWindow"
+        Title="GTMM Install Wizard"
+        Width="793" Height="522"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        WindowDecorations="None"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent">
+
+    <Border x:Name="RootCard"
+            CornerRadius="28"
+            Background="#F7F2FA"
+            BorderBrush="#CAC4D0"
+            BorderThickness="1"
+            Padding="16"
+            PointerPressed="OnDragSurfacePointerPressed">
+        <Grid RowDefinitions="424,16,48">
+
+            <!-- Hero Artwork Panel (759x424, radius 12) -->
+            <Border Grid.Row="0"
+                    CornerRadius="12"
+                    ClipToBounds="True">
+                <Panel>
+                    <!-- Exact Figma radial gradient + monotone film grain -->
+                    <Image Source="avares://gtmm-setup/Assets/hero-bg.png"
+                           Stretch="Fill"
+                           IsHitTestVisible="False"/>
+
+                    <!-- Exact Figma gorilla silhouettes -->
+                    <Canvas Width="759" Height="424" IsHitTestVisible="False">
+                        <Image Source="avares://gtmm-setup/Assets/gorilla-right.png"
+                               Width="996" Height="424"
+                               Canvas.Left="-235" Canvas.Top="0"
+                               Stretch="Fill"/>
+                        <Image Source="avares://gtmm-setup/Assets/gorilla-left.png"
+                               Width="834" Height="424"
+                               Canvas.Left="-26" Canvas.Top="0"
+                               Stretch="Fill"/>
+                    </Canvas>
+
+                    <!-- Subtle top-right close button -->
+                    <Button x:Name="CloseButton"
+                            Classes="close-circle-btn"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,12,12,0"
+                            ToolTip.Tip="Close installer"
+                            Click="OnCloseClick">
+                        <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+                                  Width="14" Height="14"
+                                  Foreground="#FFFFFF"/>
+                    </Button>
+
+                    <!-- Page 1: Welcome (exact Figma coords inside 759x424 artwork) -->
+                    <Canvas x:Name="WelcomePage" Width="759" Height="424">
+                        <TextBlock Text="Welcome"
+                                   Width="759"
+                                   Canvas.Left="0" Canvas.Top="136"
+                                   FontSize="57"
+                                   FontWeight="ExtraBold"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"/>
+                        <TextBlock Text="to the GTMM installer."
+                                   Width="759"
+                                   Canvas.Left="0" Canvas.Top="200"
+                                   FontSize="41"
+                                   FontWeight="Medium"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"/>
+                    </Canvas>
+
+                    <!-- Page 2: Install Location (exact Figma coords inside 759x424 artwork) -->
+                    <Canvas x:Name="LocationPage" IsVisible="False" Width="759" Height="424">
+                        <TextBlock Text="where do you want it to be installed?"
+                                   Width="738"
+                                   Canvas.Left="11" Canvas.Top="117"
+                                   FontSize="35"
+                                   FontWeight="Bold"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"/>
+                        <Border Width="579"
+                                Height="53"
+                                Canvas.Left="90" Canvas.Top="185"
+                                CornerRadius="26.5"
+                                Background="#F3EDF7"
+                                Padding="19,0,7,0">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox Grid.Column="0"
+                                         x:Name="InstallPathBox"
+                                         Classes="path-input"
+                                         FontSize="19"
+                                         FontWeight="Normal"
+                                         VerticalContentAlignment="Center"
+                                         Margin="0,0,8,0"/>
+                                <Button Grid.Column="1"
+                                        x:Name="BrowseFolderButton"
+                                        Classes="browse-icon-btn"
+                                        ToolTip.Tip="Choose installation folder"
+                                        Click="OnBrowseFolderClick">
+                                    <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
+                                              Width="20" Height="20"
+                                              Foreground="#FFFFFF"/>
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </Canvas>
+
+                    <!-- Page 3: Shortcuts (exact Figma coords inside 759x424 artwork) -->
+                    <Canvas x:Name="ShortcutsPage" IsVisible="False" Width="759" Height="424">
+                        <TextBlock Text="any shortcuts?"
+                                   Width="738"
+                                   Canvas.Left="11" Canvas.Top="67"
+                                   FontSize="36"
+                                   FontWeight="Bold"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"/>
+
+                        <Border Background="Transparent"
+                                Cursor="Hand"
+                                Canvas.Left="160" Canvas.Top="134"
+                                Width="460" Height="78"
+                                Padding="28,0,0,0"
+                                PointerPressed="OnStartMenuRowPressed">
+                            <StackPanel Orientation="Horizontal" Spacing="24" VerticalAlignment="Center">
+                                <Border x:Name="StartMenuCheckBox"
+                                        Classes="m3-check-box checked"
+                                        VerticalAlignment="Center">
+                                    <PathIcon x:Name="StartMenuCheckIcon"
+                                              Data="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+                                              Width="18" Height="18"
+                                              Foreground="#FFFFFF"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="start menu shortcut"
+                                           FontSize="34"
+                                           FontWeight="Medium"
+                                           Foreground="#FFFFFF"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="Transparent"
+                                Cursor="Hand"
+                                Canvas.Left="160" Canvas.Top="213"
+                                Width="460" Height="78"
+                                Padding="28,0,0,0"
+                                PointerPressed="OnDesktopRowPressed">
+                            <StackPanel Orientation="Horizontal" Spacing="24" VerticalAlignment="Center">
+                                <Border x:Name="DesktopCheckBox"
+                                        Classes="m3-check-box checked"
+                                        VerticalAlignment="Center">
+                                    <PathIcon x:Name="DesktopCheckIcon"
+                                              Data="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+                                              Width="18" Height="18"
+                                              Foreground="#FFFFFF"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="desktop shortcut"
+                                           FontSize="34"
+                                           FontWeight="Medium"
+                                           Foreground="#FFFFFF"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </Canvas>
+
+                    <!-- Page 4: Install Progress & Completion -->
+                    <StackPanel x:Name="InstallPage"
+                                IsVisible="False"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                Margin="0,-18,0,0"
+                                Spacing="18">
+                        <TextBlock x:Name="InstallHeadlineText"
+                                   Text="installing GTMM..."
+                                   FontSize="38"
+                                   FontWeight="Bold"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"/>
+
+                        <Border x:Name="ProgressTrack"
+                                Width="560"
+                                Height="16"
+                                CornerRadius="8"
+                                Background="#D9F3EDF7"
+                                ClipToBounds="True"
+                                HorizontalAlignment="Center">
+                            <Border x:Name="ProgressFillBar"
+                                    HorizontalAlignment="Left"
+                                    Width="0"
+                                    CornerRadius="8"
+                                    Background="#6750A4">
+                                <Border.Transitions>
+                                    <Transitions>
+                                        <DoubleTransition Property="Width" Duration="0:0:0.18" Easing="CubicEaseOut"/>
+                                    </Transitions>
+                                </Border.Transitions>
+                            </Border>
+                        </Border>
+
+                        <TextBlock x:Name="InstallStatusText"
+                                   Text="Preparing installation..."
+                                   FontSize="16"
+                                   FontWeight="Medium"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="560"
+                                   HorizontalAlignment="Center"/>
+
+                        <Border x:Name="LaunchAfterPanel"
+                                IsVisible="False"
+                                Background="Transparent"
+                                Cursor="Hand"
+                                HorizontalAlignment="Center"
+                                Padding="8,6"
+                                Margin="0,4,0,0"
+                                PointerPressed="OnLaunchAfterRowPressed">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <Border x:Name="LaunchAfterCheckBox"
+                                        Classes="m3-check-box checked"
+                                        Width="24" Height="24"
+                                        VerticalAlignment="Center">
+                                    <PathIcon x:Name="LaunchAfterCheckIcon"
+                                              Data="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+                                              Width="15" Height="15"
+                                              Foreground="#FFFFFF"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="launch GTMM now"
+                                           FontSize="22"
+                                           FontWeight="Medium"
+                                           Foreground="#FFFFFF"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Panel>
+            </Border>
+
+            <!-- Bottom Navigation Bar (48px) -->
+            <Grid Grid.Row="2"
+                  Margin="8,0"
+                  ColumnDefinitions="*,Auto,*"
+                  VerticalAlignment="Center">
+                <Button Grid.Column="0"
+                        x:Name="BackButton"
+                        Classes="m3-outlined-pill"
+                        Content="Back"
+                        HorizontalAlignment="Left"
+                        Click="OnBackClick"/>
+
+                <Border Grid.Column="1"
+                        Height="40"
+                        MinWidth="163"
+                        CornerRadius="20"
+                        Background="#1A000000"
+                        Padding="20,0"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="GTMM install wizard"
+                               FontSize="14"
+                               FontWeight="Medium"
+                               Foreground="#49454F"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Center"/>
+                </Border>
+
+                <Button Grid.Column="2"
+                        x:Name="NextButton"
+                        Classes="m3-filled-pill"
+                        Content="Next"
+                        HorizontalAlignment="Right"
+                        Click="OnNextClick"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
