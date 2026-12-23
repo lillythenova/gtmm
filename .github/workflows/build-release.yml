@@ -173,7 +173,28 @@ jobs:
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" release-files/* \
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          DOWNLOAD_NOTES="$(printf '%s\n' \
+            '## Downloads' \
+            '' \
+            '| Platform | Recommended | Portable |' \
+            '| --- | --- | --- |' \
+            "| **Windows (x64)** | [Windows Installer (x64)](${BASE_URL}/GTMM-win-x64-setup.exe) | [Windows Portable (x64)](${BASE_URL}/GTMM-win-x64.exe) |" \
+            "| **Windows (ARM64)** | [Windows Installer (ARM64)](${BASE_URL}/GTMM-win-arm64-setup.exe) | [Windows Portable (ARM64)](${BASE_URL}/GTMM-win-arm64.exe) |" \
+            "| **Linux (x64)** | [Linux AppImage (x64)](${BASE_URL}/GTMM-linux-x86_64.AppImage) | [Linux Portable (x64)](${BASE_URL}/GTMM-linux-x64) |" \
+            "| **Linux (ARM64)** | — | [Linux Portable (ARM64)](${BASE_URL}/GTMM-linux-arm64) |" \
+            '' \
+            '---')"
+
+          gh release create "$RELEASE_TAG" \
+            "release-files/GTMM-win-x64-setup.exe#Windows Installer (x64 - Recommended)" \
+            "release-files/GTMM-win-x64.exe#Windows Portable (x64)" \
+            "release-files/GTMM-win-arm64-setup.exe#Windows Installer (ARM64)" \
+            "release-files/GTMM-win-arm64.exe#Windows Portable (ARM64)" \
+            "release-files/GTMM-linux-x86_64.AppImage#Linux AppImage (x64 - Recommended)" \
+            "release-files/GTMM-linux-x64#Linux Portable (x64)" \
+            "release-files/GTMM-linux-arm64#Linux Portable (ARM64)" \
             --repo "$GITHUB_REPOSITORY" \
             --title "GTMM ${RELEASE_TAG}" \
+            --notes "$DOWNLOAD_NOTES" \
             --generate-notes
