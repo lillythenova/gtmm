@@ -303,7 +303,7 @@
                                                                FontSize="12"
                                                                Foreground="{DynamicResource TextSecondary}"
                                                                VerticalAlignment="Center"
-                                                               Width="52"
+                                                               MinWidth="52"
                                                                TextAlignment="Right"/>
 
                                                     <Button Classes="small-icon-btn"
@@ -477,7 +477,7 @@
                                                                FontSize="12"
                                                                Foreground="{DynamicResource TextSecondary}"
                                                                VerticalAlignment="Center"
-                                                               Width="52"
+                                                               MinWidth="52"
                                                                TextAlignment="Right"/>
 
                                                     <PathIcon IsVisible="{Binding IsInstalled}"

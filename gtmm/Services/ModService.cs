@@ -34,9 +34,7 @@ public class ModService
                 continue;
             }
 
-            var match = repoMods?.FirstOrDefault(repoMod =>
-                repoMod.Name.Equals(modName, StringComparison.OrdinalIgnoreCase));
-            string currentVersion = match?.Version ?? "v1.0.0";
+            string currentVersion = ModMetadataService.TryReadModVersion(directory) ?? "";
             list.Add(new ModItem
             {
                 Name = modName,
@@ -61,7 +59,7 @@ public class ModService
                 ? fileName.Substring(0, fileName.Length - 4)
                 : fileName.Substring(0, fileName.Length - 13);
 
-            string currentVer = "v1.0.0";
+            string currentVer = ModMetadataService.TryReadModVersion(file) ?? "";
             list.Add(new ModItem
             {
                 Name = modName,
@@ -403,11 +401,13 @@ public class ModService
 
     public static bool IsNewer(string currentVer, string repoVer)
     {
-        string c = currentVer.TrimStart('v', 'V');
-        string r = repoVer.TrimStart('v', 'V');
+        string c = currentVer.Trim().TrimStart('v', 'V');
+        string r = repoVer.Trim().TrimStart('v', 'V');
         if (Version.TryParse(c, out var v1) && Version.TryParse(r, out var v2))
         {
-            return v2 > v1;
+            var normalizedCurrent = new Version(v1.Major, v1.Minor, Math.Max(v1.Build, 0), Math.Max(v1.Revision, 0));
+            var normalizedRepo = new Version(v2.Major, v2.Minor, Math.Max(v2.Build, 0), Math.Max(v2.Revision, 0));
+            return normalizedRepo > normalizedCurrent;
         }
         return string.Compare(r, c, StringComparison.OrdinalIgnoreCase) > 0;
     }

@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -243,35 +242,22 @@ public partial class MainWindow : Window
 
                 string raw = await _repoService.FetchRawRepoAsync(repo.Url);
 
-                bool isEncrypted = false;
-                try
-                {
-                    using var doc = JsonDocument.Parse(raw);
-                    var root = doc.RootElement;
-                    if ((root.TryGetProperty("kdf", out var kdfElement) &&
-                         kdfElement.ValueKind == JsonValueKind.Object &&
-                         root.TryGetProperty("cipher", out var cipherElement) &&
-                         cipherElement.ValueKind == JsonValueKind.Object) ||
-                        (root.TryGetProperty("encrypted", out var ep) &&
-                         ep.ValueKind == JsonValueKind.True))
-                    {
-                        isEncrypted = true;
-                    }
-                }
-                catch (JsonException)
-                {
-                    isEncrypted = false;
-                }
-
-                if (isEncrypted)
+                if (RepoService.IsEncryptedRepository(raw))
                 {
                     throw new InvalidDataException("Password-protected repositories are not supported.");
                 }
 
-                var repoParsedMods = _repoService.ParseRepoMods(raw, repo.Name);
+                string fallbackName = string.IsNullOrWhiteSpace(repo.Name) || repo.Name == repo.Url
+                    ? RepoService.GetFallbackRepositoryName(repo.Url)
+                    : repo.Name;
+                var repoParsedMods = _repoService.ParseRepoMods(raw, fallbackName);
                 if (repoParsedMods.Count > 0 && !string.IsNullOrEmpty(repoParsedMods[0].RepoName))
                 {
                     repo.Name = repoParsedMods[0].RepoName;
+                }
+                else if (!string.IsNullOrEmpty(fallbackName))
+                {
+                    repo.Name = fallbackName;
                 }
                 foreach (var repoMod in repoParsedMods)
                 {
@@ -296,75 +282,16 @@ public partial class MainWindow : Window
         if (loaderStatus.IsBepInExValid)
         {
             string modsDir = _modService.GetModsDirectory(_configService.Config.GamePath);
-            var localMods = _modService.LoadInstalledMods(
-                modsDir, _allRepoMods.Where(repoMod => repoMod.GithubRepository == null).ToList());
+            var localMods = _modService.LoadInstalledMods(modsDir);
             _allInstalledMods.AddRange(localMods);
         }
 
-        foreach (var repoMod in _allRepoMods)
+        if (InstalledModStateService.ReconcileAndPersistVersions(
+                _allInstalledMods,
+                _allRepoMods,
+                _configService.Config))
         {
-            if (repoMod.GithubRepository != null)
-            {
-                if (repoMod.GithubAssetNames.Count > 0 &&
-                    !string.IsNullOrEmpty(repoMod.SourceRepositoryUrl))
-                {
-                    string versionKey = GetInstalledVersionKey(repoMod);
-                    if (_configService.Config.InstalledModVersions.TryGetValue(versionKey, out string? installedVersion))
-                    {
-                        repoMod.InstalledVersion = installedVersion;
-                    }
-                }
-
-                var installed = _allInstalledMods.FirstOrDefault(mod =>
-                    mod.Name.Equals(repoMod.Name, StringComparison.OrdinalIgnoreCase));
-                if (installed != null)
-                {
-                    repoMod.IsInstalled = true;
-                    repoMod.CanUpdate = !string.IsNullOrWhiteSpace(repoMod.InstalledVersion) &&
-                                        ModService.IsNewer(repoMod.InstalledVersion, repoMod.Version);
-                    if (repoMod.CanUpdate)
-                    {
-                        installed.HasUpdate = true;
-                        installed.NewVersion = repoMod.Version;
-                    }
-                    else
-                    {
-                        installed.HasUpdate = false;
-                        installed.NewVersion = "";
-                    }
-                }
-                continue;
-            }
-
-            var match = _allInstalledMods.FirstOrDefault(m =>
-                m.Name.Equals(repoMod.Name, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(repoMod.DownloadUrl) && Path.GetFileNameWithoutExtension(repoMod.DownloadUrl).Equals(m.Name, StringComparison.OrdinalIgnoreCase)));
-
-            if (match != null)
-            {
-                repoMod.IsInstalled = true;
-                string versionKey = GetInstalledVersionKey(repoMod);
-                if (_configService.Config.InstalledModVersions.TryGetValue(
-                        versionKey, out string? installedVersion))
-                {
-                    repoMod.InstalledVersion = installedVersion;
-                    repoMod.CanUpdate = ModService.IsNewer(installedVersion, repoMod.Version);
-                }
-                else
-                {
-                    repoMod.InstalledVersion = "";
-                    repoMod.CanUpdate = false;
-                }
-
-                match.HasUpdate = repoMod.CanUpdate;
-                match.NewVersion = repoMod.CanUpdate ? repoMod.Version : "";
-            }
-            else
-            {
-                repoMod.IsInstalled = false;
-                repoMod.InstalledVersion = "";
-                repoMod.CanUpdate = false;
-            }
+            _configService.Save();
         }
 
         ApplyFilters();
@@ -481,11 +408,6 @@ public partial class MainWindow : Window
             mod.DownloadUrls = resolvedAssets.Select(asset => asset.DownloadUrl).ToList();
             mod.DownloadUrl = mod.DownloadUrls[0];
         }
-    }
-
-    private static string GetInstalledVersionKey(RepoModItem mod)
-    {
-        return $"{mod.SourceRepositoryUrl}\n{mod.Name}";
     }
 
     private void ApplyFilters()
@@ -843,11 +765,9 @@ public partial class MainWindow : Window
     {
         int count = 0;
         int failed = 0;
-        foreach (var mod in _allInstalledMods.Where(m => m.HasUpdate))
+        foreach (var mod in _allInstalledMods.Where(m => m.HasUpdate).ToList())
         {
-            var match = _allRepoMods.FirstOrDefault(rm =>
-                rm.GithubRepository == null &&
-                rm.Name.Equals(mod.Name, StringComparison.OrdinalIgnoreCase));
+            var match = InstalledModStateService.FindBestUpdateCandidate(mod, _allRepoMods);
             if (match != null)
             {
                 try
@@ -860,20 +780,6 @@ public partial class MainWindow : Window
                     Console.Error.WriteLine($"Failed to update '{match.Name}': {ex}");
                     failed++;
                 }
-            }
-        }
-        foreach (var repoMod in _allRepoMods.Where(repoMod =>
-                     repoMod.GithubRepository != null && repoMod.IsInstalled && repoMod.CanUpdate))
-        {
-            try
-            {
-                await InstallWithDependenciesAsync(repoMod);
-                count++;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"Failed to update '{repoMod.Name}': {ex}");
-                failed++;
             }
         }
         _configService.Save();
@@ -1211,6 +1117,15 @@ public partial class MainWindow : Window
             if (_modService.DeleteMod(mod))
             {
                 _allInstalledMods.Remove(mod);
+                bool removed = InstalledModStateService.RemoveTrackedVersions(name, _configService.Config, _allRepoMods);
+                bool reconciled = InstalledModStateService.ReconcileAndPersistVersions(
+                    _allInstalledMods,
+                    _allRepoMods,
+                    _configService.Config);
+                if (removed || reconciled)
+                {
+                    _configService.Save();
+                }
                 ApplyFilters();
                 ShowToast($"Deleted {name}");
             }
@@ -1221,10 +1136,9 @@ public partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is ModItem mod)
         {
-            var match = _allRepoMods.FirstOrDefault(rm => rm.Name.Equals(mod.Name, StringComparison.OrdinalIgnoreCase));
+            var match = InstalledModStateService.FindBestUpdateCandidate(mod, _allRepoMods);
             if (match != null)
             {
-                string modsDir = _modService.GetModsDirectory(_configService.Config.GamePath);
                 btn.IsEnabled = false;
                 try
                 {
@@ -1289,53 +1203,7 @@ public partial class MainWindow : Window
         var installedNames = new HashSet<string>(
             _modService.LoadInstalledMods(modsDirectory).Select(installed => installed.Name),
             StringComparer.OrdinalIgnoreCase);
-        var states = new Dictionary<RepoModItem, int>();
-        var path = new List<string>();
-        var installOrder = new List<RepoModItem>();
-
-        void Visit(RepoModItem current)
-        {
-            if (states.TryGetValue(current, out int state))
-            {
-                if (state == 2) return;
-                if (state == 1)
-                {
-                    int cycleStart = path.FindIndex(name =>
-                        name.Equals(current.Name, StringComparison.OrdinalIgnoreCase));
-                    var cycle = path.Skip(Math.Max(cycleStart, 0)).Append(current.Name);
-                    throw new InvalidDataException($"Dependency cycle: {string.Join(" -> ", cycle)}.");
-                }
-            }
-
-            states[current] = 1;
-            path.Add(current.Name);
-            foreach (string dependencyName in current.Dependencies)
-            {
-                var matches = _allRepoMods.Where(candidate =>
-                    candidate.Name.Equals(dependencyName, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (matches.Count == 0)
-                {
-                    throw new InvalidDataException(
-                        $"'{current.Name}' requires '{dependencyName}', but it was not found in any enabled repository.");
-                }
-                if (matches.Count > 1)
-                {
-                    throw new InvalidDataException(
-                        $"'{dependencyName}' is listed in multiple enabled repositories. Keep only one source for this dependency.");
-                }
-
-                Visit(matches[0]);
-            }
-
-            path.RemoveAt(path.Count - 1);
-            states[current] = 2;
-            if (!installedNames.Contains(current.Name) || ReferenceEquals(current, mod))
-            {
-                installOrder.Add(current);
-            }
-        }
-
-        Visit(mod);
+        var installOrder = ModDependencyResolver.ResolveInstallOrder(mod, _allRepoMods, installedNames);
         Directory.CreateDirectory(modsDirectory);
         var installedNow = new List<string>();
         foreach (var item in installOrder)
@@ -1349,21 +1217,12 @@ public partial class MainWindow : Window
 
             installedNames.Add(item.Name);
             installedNow.Add(item.Name);
-            if (!string.IsNullOrEmpty(item.SourceRepositoryUrl))
-            {
-                _configService.Config.InstalledModVersions[GetInstalledVersionKey(item)] = item.Version;
-                item.InstalledVersion = item.Version;
-            }
-            if (item.GithubRepository != null)
-            {
-                var source = _configService.Config.Repositories.FirstOrDefault(repo =>
-                    repo.GithubRepository == item.GithubRepository &&
-                    repo.GithubAssetName == item.GithubAssetName);
-                if (source != null)
-                {
-                    source.InstalledVersion = item.Version;
-                }
-            }
+
+            string installedFolder = Path.Combine(modsDirectory, item.Name);
+            string installedFile = Path.Combine(modsDirectory, $"{item.Name}.dll");
+            string installedPath = Directory.Exists(installedFolder) ? installedFolder : installedFile;
+            string? realVersion = ModMetadataService.TryReadModVersion(installedPath);
+            InstalledModStateService.RecordInstalledMod(item, realVersion, _configService.Config);
         }
 
         _configService.Save();
@@ -1549,6 +1408,11 @@ public partial class MainWindow : Window
     {
         string url = (NewRepoUrlBox.Text ?? "").Trim();
         if (string.IsNullOrEmpty(url)) return;
+
+        if (RepoService.TryNormalizeGitHubFileUrl(url, out string normalizedUrl))
+        {
+            url = normalizedUrl;
+        }
 
         if (Uri.TryCreate(url, UriKind.Absolute, out var suppliedUri) &&
             suppliedUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
