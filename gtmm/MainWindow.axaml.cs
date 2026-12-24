@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly ModService _modService = new();
     private readonly RepoService _repoService = new();
     private readonly GitHubReleaseService _githubReleaseService = new();
+    private readonly MonkeForgeService _monkeForgeService = new();
     private readonly ManagerUpdateService _managerUpdateService = new();
     private readonly BepInExInstallerService _bepInExInstallerService = new();
 
@@ -38,6 +39,8 @@ public partial class MainWindow : Window
     private readonly List<ModItem> _allInstalledMods = new();
     private readonly List<RepoModItem> _allRepoMods = new();
     private readonly Dictionary<string, string> _githubLatestTagCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MonkeForgeModInfo> _monkeForgeCache =
         new(StringComparer.OrdinalIgnoreCase);
     private int _githubCheckFailures;
     private ManagerUpdateInfo? _managerUpdate;
@@ -170,6 +173,7 @@ public partial class MainWindow : Window
         _allRepoMods.Clear();
         ConfiguredRepos.Clear();
         int sourceFailures = 0;
+        bool configMetadataDirty = false;
         _githubCheckFailures = 0;
         var tagsCheckedThisRefresh = new Dictionary<string, string>(
             StringComparer.OrdinalIgnoreCase);
@@ -233,6 +237,91 @@ public partial class MainWindow : Window
                     continue;
                 }
 
+                if (!string.IsNullOrWhiteSpace(repo.MonkeForgeId))
+                {
+                    MonkeForgeModInfo? mfMod = null;
+                    if (checkGithubReleases || !_monkeForgeCache.TryGetValue(repo.MonkeForgeId, out mfMod))
+                    {
+                        try
+                        {
+                            mfMod = await _monkeForgeService.GetModAsync(repo.MonkeForgeId);
+                            _monkeForgeCache[repo.MonkeForgeId] = mfMod;
+                            if (!string.IsNullOrWhiteSpace(mfMod.Guid))
+                            {
+                                _monkeForgeCache[mfMod.Guid] = mfMod;
+                            }
+                            if (!string.IsNullOrWhiteSpace(mfMod.Name) &&
+                                !string.Equals(repo.MonkeForgeModName, mfMod.Name, StringComparison.Ordinal))
+                            {
+                                repo.MonkeForgeModName = mfMod.Name;
+                                configMetadataDirty = true;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            repo.Error = ex.Message;
+                            sourceFailures++;
+                            Console.Error.WriteLine(
+                                $"Failed to check MonkeForge mod '{repo.MonkeForgeId}': {ex}");
+                            _monkeForgeCache.TryGetValue(repo.MonkeForgeId, out mfMod);
+                        }
+                    }
+
+                    MonkeForgeDownload? selectedDownload = null;
+                    if (mfMod != null)
+                    {
+                        if (mfMod.Gated && !mfMod.Owned)
+                        {
+                            repo.Error = "Mod requires purchase or access on monkeforge.org.";
+                        }
+                        else if (mfMod.UsesInjector)
+                        {
+                            repo.Error = "Mod uses MonkeForge injector and is not a BepInEx plugin.";
+                        }
+                        else
+                        {
+                            var downloads = MonkeForgeService.GetInstallableBepInExDownloads(mfMod);
+                            if (downloads.Count == 0)
+                            {
+                                repo.Error = "Mod does not have a BepInEx 5 download.";
+                            }
+                            else
+                            {
+                                if (!string.IsNullOrWhiteSpace(repo.MonkeForgeFileName))
+                                {
+                                    selectedDownload = downloads.FirstOrDefault(d =>
+                                        d.Filename.Equals(repo.MonkeForgeFileName, StringComparison.OrdinalIgnoreCase));
+                                }
+                                selectedDownload ??= downloads.FirstOrDefault();
+                            }
+                        }
+                    }
+
+                    string displayModName = mfMod?.Name ?? repo.MonkeForgeModName ?? repo.MonkeForgeId;
+                    string effectiveFileName = selectedDownload?.Filename ?? repo.MonkeForgeFileName ?? "";
+                    repo.Name = $"MonkeForge · {displayModName}";
+                    _allRepoMods.Add(new RepoModItem
+                    {
+                        Name = MonkeForgeService.DeriveTrackedModName(displayModName, effectiveFileName),
+                        Version = mfMod?.CurrentVersion ?? repo.InstalledVersion ?? "latest",
+                        Author = mfMod?.Author ?? "",
+                        Description = string.IsNullOrWhiteSpace(mfMod?.Description)
+                            ? $"MonkeForge mod ({repo.MonkeForgeId})"
+                            : mfMod.Description,
+                        DownloadUrl = selectedDownload?.DownloadUrl ?? "",
+                        ExpectedSha256 = selectedDownload?.Sha256,
+                        RepoName = repo.Name,
+                        MonkeForgeId = repo.MonkeForgeId,
+                        MonkeForgeFileName = effectiveFileName,
+                        SourceRepositoryUrl = repo.Url,
+                        IsInstalled = false,
+                        InstalledVersion = repo.InstalledVersion ?? "",
+                        CanUpdate = false
+                    });
+                    ConfiguredRepos.Add(repo);
+                    continue;
+                }
+
                 string raw = await _repoService.FetchRawRepoAsync(repo.Url);
 
                 if (RepoService.IsEncryptedRepository(raw))
@@ -282,7 +371,7 @@ public partial class MainWindow : Window
         if (InstalledModStateService.ReconcileAndPersistVersions(
                 _allInstalledMods,
                 _allRepoMods,
-                _configService.Config))
+                _configService.Config) || configMetadataDirty)
         {
             _configService.Save();
         }
@@ -301,10 +390,11 @@ public partial class MainWindow : Window
         if (checkGithubReleases)
         {
             int availableUpdates = _allRepoMods.Count(repoMod =>
-                repoMod.GithubRepository != null && repoMod.IsInstalled && repoMod.CanUpdate);
+                (repoMod.GithubRepository != null || repoMod.MonkeForgeId != null) &&
+                repoMod.IsInstalled && repoMod.CanUpdate);
             if (availableUpdates > 0)
             {
-                ShowToast($"{availableUpdates} GitHub mod update(s) available");
+                ShowToast($"{availableUpdates} tracked mod update(s) available");
             }
         }
     }
@@ -813,7 +903,9 @@ public partial class MainWindow : Window
     private static void OnGithubUrlDragOver(object? sender, DragEventArgs e)
     {
         string? text = e.DataTransfer.TryGetText()?.Trim();
-        e.DragEffects = GitHubReleaseService.TryParseSourceUrl(text ?? "", out _)
+        bool supported = GitHubReleaseService.TryParseSourceUrl(text ?? "", out _) ||
+                         MonkeForgeService.TryParseSourceUrl(text ?? "", out _);
+        e.DragEffects = supported
             ? DragDropEffects.Copy
             : DragDropEffects.None;
         e.Handled = true;
@@ -822,9 +914,9 @@ public partial class MainWindow : Window
     private void OnGithubUrlDrop(object? sender, DragEventArgs e)
     {
         string? text = e.DataTransfer.TryGetText()?.Trim();
-        if (GitHubReleaseService.TryParseSourceUrl(text ?? "", out var source) &&
-            Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
-            source != null)
+        bool supported = GitHubReleaseService.TryParseSourceUrl(text ?? "", out _) ||
+                         MonkeForgeService.TryParseSourceUrl(text ?? "", out _);
+        if (supported && Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
             GithubModUrlBox.Text = uri.AbsoluteUri;
             GithubModUrlBox.CaretIndex = GithubModUrlBox.Text.Length;
@@ -986,13 +1078,182 @@ public partial class MainWindow : Window
         string url = GithubModUrlBox.Text?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(url))
         {
-            ShowToast("Paste a GitHub release URL first.", true);
+            ShowToast("Paste a GitHub or MonkeForge URL first.", true);
             return;
         }
 
         GithubModUrlBox.Text = "";
         AddModPopup.IsOpen = false;
-        await AddGithubModAsync(url);
+        if (MonkeForgeService.TryParseSourceUrl(url, out _))
+        {
+            await AddMonkeForgeModAsync(url);
+        }
+        else if (GitHubReleaseService.TryParseSourceUrl(url, out _))
+        {
+            await AddGithubModAsync(url);
+        }
+        else
+        {
+            ShowToast("Enter a valid GitHub release or MonkeForge mod URL.", true);
+        }
+    }
+
+    private async Task AddMonkeForgeModAsync(string url)
+    {
+        if (!MonkeForgeService.TryParseSourceUrl(url, out string modId))
+        {
+            ShowToast("Enter a valid MonkeForge mod URL (for example https://monkeforge.org/view/computerinterface).", true);
+            return;
+        }
+
+        var loaderStatus = SteamDetectorService.VerifyBepInEx(_configService.Config.GamePath);
+        if (!loaderStatus.IsBepInExValid)
+        {
+            ShowToast("Mod loader is missing. Install Mod Loader before adding mods.", true);
+            return;
+        }
+
+        AddLocalModButton.IsEnabled = false;
+        try
+        {
+            var mod = await _monkeForgeService.GetModAsync(modId);
+            if (mod.Gated && !mod.Owned)
+            {
+                ShowToast("This MonkeForge mod requires purchase or access on monkeforge.org.", true);
+                return;
+            }
+
+            if (mod.UsesInjector)
+            {
+                ShowToast("This MonkeForge mod requires MonkeForge's injector and is not a standard BepInEx mod.", true);
+                return;
+            }
+
+            var downloads = MonkeForgeService.GetInstallableBepInExDownloads(mod);
+            if (downloads.Count == 0)
+            {
+                ShowToast("That MonkeForge mod has no BepInEx DLL or ZIP downloads.", true);
+                return;
+            }
+
+            MonkeForgeDownload selectedDownload;
+            if (downloads.Count == 1)
+            {
+                selectedDownload = downloads[0];
+            }
+            else
+            {
+                var pickerAssets = downloads
+                    .Select(d => new GithubReleaseAsset(d.Filename, d.DownloadUrl, d.Size))
+                    .ToArray();
+                var picker = new GithubAssetPickerWindow(pickerAssets);
+                await picker.ShowDialog(this);
+                if (picker.SelectedAsset == null)
+                {
+                    return;
+                }
+
+                selectedDownload = downloads.FirstOrDefault(d =>
+                    d.DownloadUrl.Equals(picker.SelectedAsset.DownloadUrl, StringComparison.OrdinalIgnoreCase) &&
+                    d.Filename.Equals(picker.SelectedAsset.Name, StringComparison.OrdinalIgnoreCase))
+                    ?? downloads[0];
+            }
+
+            string canonicalId = MonkeForgeService.IsValidModId(mod.Guid)
+                ? mod.Guid
+                : (MonkeForgeService.IsValidModId(mod.Slug) ? mod.Slug : modId);
+            bool isDllSelection = selectedDownload.Filename.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+
+            var idMatches = _configService.Config.Repositories
+                .Where(repo =>
+                    !string.IsNullOrWhiteSpace(repo.MonkeForgeId) &&
+                    (repo.MonkeForgeId.Equals(canonicalId, StringComparison.OrdinalIgnoreCase) ||
+                     repo.MonkeForgeId.Equals(mod.Slug, StringComparison.OrdinalIgnoreCase) ||
+                     repo.MonkeForgeId.Equals(modId, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            RepoItem? source = isDllSelection
+                ? idMatches.FirstOrDefault(repo =>
+                      string.IsNullOrWhiteSpace(repo.MonkeForgeFileName) ||
+                      repo.MonkeForgeFileName.Equals(selectedDownload.Filename, StringComparison.OrdinalIgnoreCase))
+                  ?? (idMatches.Count == 1 &&
+                      !(idMatches[0].MonkeForgeFileName ?? "").EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                          ? idMatches[0]
+                          : null)
+                : idMatches.FirstOrDefault();
+
+            bool addedNewSource = source == null;
+            if (source == null)
+            {
+                source = new RepoItem
+                {
+                    Url = mod.PageUrl,
+                    MonkeForgeId = canonicalId,
+                    MonkeForgeFileName = selectedDownload.Filename,
+                    MonkeForgeModName = mod.Name,
+                    Enabled = true
+                };
+                _configService.Config.Repositories.Add(source);
+            }
+            else
+            {
+                source.Url = mod.PageUrl;
+                source.MonkeForgeId = canonicalId;
+                source.MonkeForgeFileName = selectedDownload.Filename;
+                source.MonkeForgeModName = mod.Name;
+                source.Enabled = true;
+            }
+
+            _monkeForgeCache[canonicalId] = mod;
+            await ReloadAllAsync();
+
+            var trackedMod = _allRepoMods.FirstOrDefault(item =>
+                string.Equals(item.MonkeForgeId, canonicalId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(item.MonkeForgeFileName, selectedDownload.Filename, StringComparison.OrdinalIgnoreCase));
+            if (trackedMod == null)
+            {
+                if (addedNewSource)
+                {
+                    _configService.Config.Repositories.Remove(source);
+                    await ReloadAllAsync();
+                }
+                ShowToast("The selected MonkeForge mod could not be loaded.", true);
+                return;
+            }
+
+            List<string> installedMods;
+            try
+            {
+                installedMods = await InstallWithDependenciesAsync(trackedMod);
+            }
+            catch
+            {
+                if (addedNewSource)
+                {
+                    _configService.Config.Repositories.Remove(source);
+                    _configService.Save();
+                    await ReloadAllAsync();
+                }
+                throw;
+            }
+
+            _configService.Save();
+            await ReloadAllAsync();
+            string dependenciesMessage = installedMods.Count > 1
+                ? $" (including {string.Join(", ", installedMods.Where(name =>
+                    !name.Equals(trackedMod.Name, StringComparison.OrdinalIgnoreCase)))})"
+                : "";
+            ShowToast($"Installed {trackedMod.Name}{dependenciesMessage}; tracking MonkeForge for updates.");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Failed to add MonkeForge mod from '{url}': {ex}");
+            ShowToast($"Could not download MonkeForge mod: {ex.Message}", true);
+        }
+        finally
+        {
+            AddLocalModButton.IsEnabled = true;
+        }
     }
 
     private async Task AddGithubModAsync(string url)
@@ -1404,11 +1665,20 @@ public partial class MainWindow : Window
             url = normalizedUrl;
         }
 
-        if (Uri.TryCreate(url, UriKind.Absolute, out var suppliedUri) &&
-            suppliedUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+        if (Uri.TryCreate(url, UriKind.Absolute, out var suppliedUri))
         {
-            ShowToast("Use the Mods + button to install GitHub release assets.", true);
-            return;
+            if (suppliedUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowToast("Use the Mods + button to install GitHub release assets.", true);
+                return;
+            }
+
+            if (suppliedUri.Host.Equals("monkeforge.org", StringComparison.OrdinalIgnoreCase) ||
+                suppliedUri.Host.Equals("www.monkeforge.org", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowToast("Use the Mods + button to install MonkeForge mods.", true);
+                return;
+            }
         }
 
         var newRepo = new RepoItem

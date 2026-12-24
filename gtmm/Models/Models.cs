@@ -172,6 +172,15 @@ public class RepoModItem : INotifyPropertyChanged
     public List<string> GithubAssetNames { get; set; } = new();
 
     [JsonIgnore]
+    public string? MonkeForgeId { get; set; }
+
+    [JsonIgnore]
+    public string? MonkeForgeFileName { get; set; }
+
+    [JsonIgnore]
+    public string? ExpectedSha256 { get; set; }
+
+    [JsonIgnore]
     public string SourceRepositoryUrl { get; set; } = "";
 
     public bool IsInstalled
@@ -239,6 +248,15 @@ public class RepoItem : INotifyPropertyChanged
 
     [JsonPropertyName("github_asset_name")]
     public string? GithubAssetName { get; set; }
+
+    [JsonPropertyName("monkeforge_id")]
+    public string? MonkeForgeId { get; set; }
+
+    [JsonPropertyName("monkeforge_file_name")]
+    public string? MonkeForgeFileName { get; set; }
+
+    [JsonPropertyName("monkeforge_mod_name")]
+    public string? MonkeForgeModName { get; set; }
 
     [JsonPropertyName("installed_version")]
     public string? InstalledVersion { get; set; }

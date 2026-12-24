@@ -903,11 +903,11 @@
                              Padding="14,0"
                              FontSize="13"
                              VerticalContentAlignment="Center"
-                             PlaceholderText="GitHub release URL"/>
+                             PlaceholderText="GitHub or MonkeForge URL"/>
                     <Button Grid.Column="4"
                             Classes="icon-btn"
                             Click="OnDownloadModFromGithubClick"
-                            ToolTip.Tip="Download GitHub mod">
+                            ToolTip.Tip="Download mod from URL">
                         <PathIcon Data="M5 20v-2h14v2H5zm7-3L5.5 10.5 7 9l4 4V3h2v10l4-4 1.5 1.5L12 17z"
                                   Width="21" Height="21"
                                   Foreground="{DynamicResource PrimaryPurple}"/>

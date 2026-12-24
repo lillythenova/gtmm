@@ -44,6 +44,19 @@ public static class InstalledModStateService
             }
         }
 
+        if (item.MonkeForgeId != null)
+        {
+            var source = FindDirectMonkeForgeRepo(item, config);
+            if (source != null)
+            {
+                source.InstalledVersion = versionToTrack;
+                if (!string.IsNullOrWhiteSpace(item.MonkeForgeFileName))
+                {
+                    source.MonkeForgeFileName = item.MonkeForgeFileName;
+                }
+            }
+        }
+
         if (normalizedDllVersion != null)
         {
             config.InstalledModVersions[GetLocalVersionKey(item.Name)] = normalizedDllVersion;
@@ -140,7 +153,9 @@ public static class InstalledModStateService
             }
 
             repoMod.InstalledVersion = effectiveVersion;
-            repoMod.CanUpdate = !string.IsNullOrWhiteSpace(effectiveVersion) &&
+            bool hasDownload = !string.IsNullOrWhiteSpace(repoMod.DownloadUrl) || repoMod.DownloadUrls.Count > 0;
+            repoMod.CanUpdate = hasDownload &&
+                                !string.IsNullOrWhiteSpace(effectiveVersion) &&
                                 ModService.IsNewer(effectiveVersion, repoMod.Version);
 
             if (string.IsNullOrWhiteSpace(installed.Version) && !string.IsNullOrWhiteSpace(effectiveVersion))
@@ -197,20 +212,36 @@ public static class InstalledModStateService
 
         foreach (var repo in config.Repositories)
         {
-            if (string.IsNullOrWhiteSpace(repo.GithubRepository) ||
-                string.IsNullOrWhiteSpace(repo.GithubAssetName) ||
-                repo.InstalledVersion == null)
+            if (repo.InstalledVersion == null)
             {
                 continue;
             }
 
-            string derivedName = repo.GithubAssetName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileNameWithoutExtension(repo.GithubAssetName)
-                : repo.GithubRepository.Split('/').Last();
-            if (derivedName.Equals(modName, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(repo.GithubRepository) &&
+                !string.IsNullOrWhiteSpace(repo.GithubAssetName))
             {
-                repo.InstalledVersion = null;
-                removed = true;
+                string derivedName = repo.GithubAssetName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetFileNameWithoutExtension(repo.GithubAssetName)
+                    : repo.GithubRepository.Split('/').Last();
+                if (derivedName.Equals(modName, StringComparison.OrdinalIgnoreCase))
+                {
+                    repo.InstalledVersion = null;
+                    removed = true;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(repo.MonkeForgeId))
+            {
+                string derivedName = MonkeForgeService.DeriveTrackedModName(
+                    repo.MonkeForgeModName ?? repo.MonkeForgeId,
+                    repo.MonkeForgeFileName ?? "");
+                bool matchesCurrentRepoMod = repoMods != null && repoMods.Any(rm =>
+                    string.Equals(rm.MonkeForgeId, repo.MonkeForgeId, StringComparison.OrdinalIgnoreCase) &&
+                    rm.Name.Equals(modName, StringComparison.OrdinalIgnoreCase));
+                if (derivedName.Equals(modName, StringComparison.OrdinalIgnoreCase) || matchesCurrentRepoMod)
+                {
+                    repo.InstalledVersion = null;
+                    removed = true;
+                }
             }
         }
 
@@ -257,6 +288,7 @@ public static class InstalledModStateService
         }
 
         return repoMod.GithubRepository == null &&
+               repoMod.MonkeForgeId == null &&
                !string.IsNullOrEmpty(repoMod.DownloadUrl) &&
                Path.GetFileNameWithoutExtension(repoMod.DownloadUrl)
                    .Equals(installedMod.Name, StringComparison.OrdinalIgnoreCase);
@@ -267,7 +299,8 @@ public static class InstalledModStateService
         savedVersion = "";
 
         bool isDirectGithubSource = repoMod.GithubRepository != null && repoMod.GithubAssetNames.Count == 0;
-        if (!isDirectGithubSource && !string.IsNullOrEmpty(repoMod.SourceRepositoryUrl))
+        bool isDirectMonkeForgeSource = repoMod.MonkeForgeId != null;
+        if (!isDirectGithubSource && !isDirectMonkeForgeSource && !string.IsNullOrEmpty(repoMod.SourceRepositoryUrl))
         {
             if (config.InstalledModVersions.TryGetValue(GetInstalledVersionKey(repoMod), out string? version) &&
                 !string.IsNullOrWhiteSpace(version))
@@ -288,6 +321,17 @@ public static class InstalledModStateService
             }
         }
 
+        if (isDirectMonkeForgeSource)
+        {
+            var source = FindDirectMonkeForgeRepo(repoMod, config);
+            string? version = source?.InstalledVersion ?? repoMod.InstalledVersion;
+            if (!string.IsNullOrWhiteSpace(version))
+            {
+                savedVersion = version.Trim();
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -295,8 +339,9 @@ public static class InstalledModStateService
     {
         bool changed = false;
         bool isDirectGithubSource = repoMod.GithubRepository != null && repoMod.GithubAssetNames.Count == 0;
+        bool isDirectMonkeForgeSource = repoMod.MonkeForgeId != null;
 
-        if (!isDirectGithubSource && !string.IsNullOrEmpty(repoMod.SourceRepositoryUrl))
+        if (!isDirectGithubSource && !isDirectMonkeForgeSource && !string.IsNullOrEmpty(repoMod.SourceRepositoryUrl))
         {
             string key = GetInstalledVersionKey(repoMod);
             if (!config.InstalledModVersions.TryGetValue(key, out string? existing) ||
@@ -310,6 +355,16 @@ public static class InstalledModStateService
         if (isDirectGithubSource)
         {
             var source = FindDirectGithubRepo(repoMod, config);
+            if (source != null && !string.Equals(source.InstalledVersion, version, StringComparison.Ordinal))
+            {
+                source.InstalledVersion = version;
+                changed = true;
+            }
+        }
+
+        if (isDirectMonkeForgeSource)
+        {
+            var source = FindDirectMonkeForgeRepo(repoMod, config);
             if (source != null && !string.Equals(source.InstalledVersion, version, StringComparison.Ordinal))
             {
                 source.InstalledVersion = version;
@@ -331,5 +386,33 @@ public static class InstalledModStateService
         return config.Repositories.FirstOrDefault(repo =>
             string.Equals(repo.GithubRepository, repoMod.GithubRepository, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(repo.GithubAssetName, repoMod.GithubAssetName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static RepoItem? FindDirectMonkeForgeRepo(RepoModItem repoMod, AppConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(repoMod.MonkeForgeId))
+        {
+            return null;
+        }
+
+        var idMatches = config.Repositories
+            .Where(repo => string.Equals(repo.MonkeForgeId, repoMod.MonkeForgeId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (idMatches.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(repoMod.MonkeForgeFileName))
+        {
+            var exactMatch = idMatches.FirstOrDefault(repo =>
+                string.Equals(repo.MonkeForgeFileName, repoMod.MonkeForgeFileName, StringComparison.OrdinalIgnoreCase));
+            if (exactMatch != null)
+            {
+                return exactMatch;
+            }
+        }
+
+        return idMatches.Count == 1 ? idMatches[0] : idMatches.FirstOrDefault(repo => string.IsNullOrWhiteSpace(repo.MonkeForgeFileName));
     }
 }

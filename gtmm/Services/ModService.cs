@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using gtmm.Models;
 
@@ -174,6 +175,18 @@ public class ModService
 
             if (data != null && data.Length > 0)
             {
+                if (!string.IsNullOrWhiteSpace(repoMod.ExpectedSha256))
+                {
+                    string actualSha256 = Convert.ToHexString(SHA256.HashData(data));
+                    if (!actualSha256.Equals(repoMod.ExpectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.Error.WriteLine(
+                            $"SHA-256 mismatch for '{repoMod.Name}': expected {repoMod.ExpectedSha256}, got {actualSha256}.");
+                        throw new InvalidDataException(
+                            $"SHA-256 checksum mismatch for '{repoMod.Name}'. Download aborted.");
+                    }
+                }
+
                 bool isZip = data.Length > 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04;
                 if (isZip || downloadUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
@@ -238,6 +251,10 @@ public class ModService
             }
 
             return false;
+        }
+        catch (InvalidDataException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
