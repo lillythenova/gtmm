@@ -26,3 +26,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 mwowgi*.log
+# Visual Studio wasn't included
+# - CutieMeow
+.vs
