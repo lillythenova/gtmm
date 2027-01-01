@@ -64,11 +64,6 @@ class Program
                     var loaderStatus = SteamDetectorService.VerifyBepInEx(gameDir);
                     Console.WriteLine($"[GTMM] Gorilla Tag Directory: {gameDir ?? "Not found (manual selection required)"}");
                     Console.WriteLine($"[GTMM] BepInEx Valid: {loaderStatus.IsBepInExValid}");
-                    if (OperatingSystem.IsLinux())
-                    {
-                        string? userReg = ProtonDllOverrideService.FindProtonUserReg(gameDir);
-                        Console.WriteLine($"[GTMM] Proton user.reg: {userReg ?? "Not found (launch game once first)"}");
-                    }
                     Console.WriteLine("[GTMM] Self-test diagnostics completed successfully.");
                     return 0;
                 }
