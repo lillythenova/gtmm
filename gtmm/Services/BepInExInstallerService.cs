@@ -116,8 +116,37 @@ public class BepInExInstallerService
 
     private static bool IsWindowsGame(string gamePath)
     {
-        return File.Exists(Path.Combine(gamePath, "Gorilla Tag.exe")) ||
-               File.Exists(Path.Combine(gamePath, "GorillaTag.exe"));
+        if (File.Exists(Path.Combine(gamePath, "Gorilla Tag.exe")) ||
+            File.Exists(Path.Combine(gamePath, "GorillaTag.exe")))
+        {
+            return true;
+        }
+
+        try
+        {
+            bool hasLinuxBinary = false;
+            foreach (string file in Directory.EnumerateFiles(gamePath))
+            {
+                string name = Path.GetFileName(file);
+                if (name.Equals("Gorilla Tag.exe", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GorillaTag.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (name.Equals("Gorilla Tag.x86_64", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GorillaTag.x86_64", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasLinuxBinary = true;
+                }
+            }
+
+            return !hasLinuxBinary;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private static void ExtractArchiveSafely(ZipArchive archive, string destinationDirectory)
