@@ -76,8 +76,8 @@ public static class ProtonDllOverrideService
         if (sectionIndex < 0)
         {
             string prefix = contents.TrimEnd();
-            return prefix + "\n\n" + SectionHeader + "  "" +
-                   DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ""\n" + OverrideLine + "\n";
+            return prefix + "\n\n" + SectionHeader + "  \"" +
+                   DateTimeOffset.UtcNow.ToUnixTimeSeconds() + "\"\n" + OverrideLine + "\n";
         }
 
         int sectionEnd = lines.Length;
