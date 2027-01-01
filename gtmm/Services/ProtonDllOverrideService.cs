@@ -91,7 +91,7 @@ public static class ProtonDllOverrideService
 
         for (int i = sectionIndex + 1; i < sectionEnd; i++)
         {
-            if (Regex.IsMatch(lines[i], @"^\s*\"winhttp\"\s*=", RegexOptions.IgnoreCase))
+            if (lines[i].TrimStart().StartsWith("\\"winhttp\\"", StringComparison.OrdinalIgnoreCase))
             {
                 if (lines[i].Trim().Equals(OverrideLine, StringComparison.OrdinalIgnoreCase))
                     return contents;
