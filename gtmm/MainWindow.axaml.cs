@@ -138,7 +138,7 @@ public partial class MainWindow : Window
             }
 
             GamePathBox.Text = _configService.Config.GamePath;
-            EnsureLinuxBepInExLaunchOptions();
+            EnsureLinuxProtonBepInExOverride();
             GamePathBox.LostFocus += async (sender, args) =>
             {
                 string newPath = (GamePathBox.Text ?? "").Trim();
@@ -146,7 +146,7 @@ public partial class MainWindow : Window
                 {
                     _configService.Config.GamePath = newPath;
                     _configService.Save();
-                    EnsureLinuxBepInExLaunchOptions();
+                    EnsureLinuxProtonBepInExOverride();
                     await ReloadAllAsync();
                 }
             };
@@ -1512,6 +1512,7 @@ public partial class MainWindow : Window
             }
 
             await ReloadAllAsync();
+            EnsureLinuxProtonBepInExOverride(showNotFoundHint: true);
             ShowToast($"BepInEx {version} installed");
         }
         catch (Exception ex)
@@ -1698,10 +1699,7 @@ public partial class MainWindow : Window
         try
         {
             string args = _configService.Config.LaunchArgs;
-            if (!EnsureLinuxBepInExLaunchOptions())
-            {
-                return;
-            }
+            EnsureLinuxProtonBepInExOverride(showNotFoundHint: true);
             if (OperatingSystem.IsWindows())
             {
                 Process.Start(new ProcessStartInfo
@@ -1760,26 +1758,36 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool EnsureLinuxBepInExLaunchOptions()
+    private void EnsureLinuxProtonBepInExOverride(bool showNotFoundHint = false)
     {
         if (!OperatingSystem.IsLinux() ||
             !SteamDetectorService.VerifyBepInEx(_configService.Config.GamePath).IsBepInExValid)
         {
-            return true;
+            return;
         }
 
         try
         {
-            if (SteamLaunchOptionsService.EnsureBepInExLaunchOption())
+            ProtonOverrideResult result = ProtonDllOverrideService.EnsureWinHttpOverride(
+                _configService.Config.GamePath);
+            switch (result.Outcome)
             {
-                ShowToast("Set Steam's launch options to load BepInEx.");
+                case ProtonOverrideOutcome.Updated:
+                    ShowToast(result.Message);
+                    break;
+                case ProtonOverrideOutcome.PrefixInUse:
+                    ShowToast(result.Message, true);
+                    break;
+                case ProtonOverrideOutcome.PrefixNotFound:
+                    if (showNotFoundHint)
+                        ShowToast(result.Message);
+                    break;
             }
-            return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"Could not set BepInEx's Steam launch option: {ex.Message}", true);
-            return false;
+            Console.Error.WriteLine($"Failed to configure Proton BepInEx override: {ex}");
+            ShowToast($"Could not enable BepInEx in Proton: {ex.Message}", true);
         }
     }
 
